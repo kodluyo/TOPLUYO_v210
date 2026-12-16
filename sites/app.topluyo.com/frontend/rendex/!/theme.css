@@ -1,0 +1,9 @@
+body:before{   
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(60% 60% at 0% 100%, rgba(155, 21, 120, .2) 14.61%, rgba(155, 21, 120, 0) 100%), radial-gradient(60% 60% at 100% 0%, rgba(244, 66, 56, .2) 0, rgba(155, 21, 120, 0) 100%), var(--back);
+}

@@ -1,0 +1,115 @@
+.topluyo-modal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  opacity: 1;
+  visibility: visible;
+}
+
+
+/* Modal Container */
+.topluyo-modal-container {
+  background: var(--back, #1a1a1a);
+  border-radius: 12px;
+  width: 90%;
+  max-width: 400px;
+  transform: translateY(-10px) scale(0.95);
+  opacity: 0;
+  transition: all 0.2s ease;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+
+.topluyo-modal.w-80-modal .topluyo-modal-container{
+  max-width: 80%;
+  width: 80%;
+  height: 80%; 
+  display: flex;
+  flex-direction: column;
+}
+
+.topluyo-modal.fullscreen-modal{
+  top: 3em;
+  bottom: 3em;
+}
+.topluyo-modal.fullscreen-modal .topluyo-modal-container{
+  max-width: 100%;
+  width: 100%;
+  height: 100%; 
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+  border:none;
+}
+
+.topluyo-modal-container .topluyo-modal-content{
+  overflow-y: auto;
+  flex: 1;
+}
+
+body:not(.theme-dark) .topluyo-modal-container {
+  background: var(--back, #ffffff);
+  border-color: var(--border, rgba(0, 0, 0, 0.1));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
+}
+
+.topluyo-modal .topluyo-modal-container {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+
+/* Modal Header */
+.topluyo-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1em;
+}
+
+.topluyo-modal-title {
+  x-font-size: 18px;
+  font-weight: 600;
+  color: var(--front, #ffffff);
+}
+
+body:not(.theme-dark) .topluyo-modal-title {
+  color: var(--front, #000000);
+}
+
+
+/* FIXED BY SEKO */
+.topluyo-modal-content {
+  color: var(--front);
+  x-font-size: 14px;
+  line-height: 1.5;
+}
+
+/* Modal Footer */
+.topluyo-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+
+#full-content .topluyo-modal-container .topluyo-modal-content{
+  margin: 0 -24px;
+  margin-bottom: -24px;
+}
+
+#full-content .topluyo-modal-header{
+  margin-left: calc(-24px + 1em);
+  margin-bottom: 4px;
+  padding-bottom: 16px;
+  margin-top: -8px;
+}

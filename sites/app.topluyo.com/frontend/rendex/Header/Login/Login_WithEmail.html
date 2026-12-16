@@ -1,0 +1,81 @@
+<form flex-y gap-1
+  style="padding:2em;"
+  topluyo-form autocomplete="on" method="post"
+  api="/!api/user/auth" 
+  ondone="
+    if(response.message=='login success'){
+      
+
+      const formData = new URLSearchParams();
+      formData.append('access', response.data);
+      fetch(ACCESS_END_POINT, {method: 'POST',headers: {'Content-Type': 'application/x-www-form-urlencoded'},body: formData,credentials: 'include'})
+        .then(accessResponse => {
+          if (!accessResponse.ok) {
+            throw new Error('Access endpoint returned HTTP ' + accessResponse.status);
+          }
+          return accessResponse.json();
+        })
+        .then(data => {
+          
+          Components.Modal.hide();
+          Route.api({api:'/!api/user/info',setify:'user'});
+          history.pushState({}, 'Topluyo');
+          Route.connectDirect();
+          
+        })
+        .catch(error => {
+          console.error('Email login token exchange failed:', error);
+          documenter.alert.error(Lang('error'));
+        });
+    }
+  " 
+>
+  <style>
+    .topluyo-modal-footer{
+      display:none;
+    }
+    .topluyo-modal-title{
+      padding-left:2em;
+    }
+
+  </style>
+  <input type="number" name="ref" value="{{ localStorage.getItem('ref') }}" style="display:none">
+  <div input-placeholder>
+    <label aria-label="{{ Lang('email') }}">
+      <input name="email" placeholder="{{ Lang('email') }}" autocomplete="username">
+    </label>
+  </div>
+
+  <div input-placeholder>
+    <label aria-label="{{ Lang('password') }}">
+      <input name="pass" placeholder="{{ Lang('password') }}" autocomplete="current-password" type="password">
+    </label>
+  </div>
+
+
+  <button button down topluyo-modal-confirm-button>{{ Lang('register') }}</button>
+  
+
+</form>
+
+
+<script>
+
+
+
+  documenter.on("ready",function(){
+    if(location.pathname=="/~pass" && location.hash  ){
+      var pass = location.hash
+      debugger
+      Route.api({api:"/!api/user/pass",data:{"code":pass.substring(1)}}).then(response=>{
+        if(response.message=='login success'){
+          Components.Modal.hide();
+          Cookie.set('auth_session',response.data);
+          Route.api({api:'/!api/user/info',setify:'user'});
+          history.pushState({}, 'Topluyo');
+          Route.connectDirect();
+        }
+      })
+    }
+  })
+</script>
