@@ -6,9 +6,9 @@ Linux Ubunut 24.X
 ```
 curl -fsSL https://kodluyo.github.io/complie/download.sh | sh;
 sudo /complie/servers/manager/install;
-sudo /complie/servers/manager/start;
+# sudo /complie/servers/manager/start; # -> Start Manager Server
 
-curl -fsSL "https://github.com/kodluyo/TOPLUYO_210/archive/refs/heads/master.zip" -o /tmp/web.zip
+curl -fsSL "https://github.com/kodluyo/TOPLUYO_v210/archive/refs/heads/master.zip" -o /tmp/web.zip
 sudo unzip -oq /tmp/web.zip -d /tmp/web_tmp
 sudo cp -rf /tmp/web_tmp/*/. /web/
 sudo rm -rf /tmp/web.zip /tmp/web_tmp
