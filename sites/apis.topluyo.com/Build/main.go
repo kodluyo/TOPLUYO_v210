@@ -11630,9 +11630,15 @@ func FirstString(s string, max int) string {
 }
 
 // # _Utils/Upload
-var UPLOAD_PATH string = "/webdn/cdn.topluyo.com/"
+var UPLOAD_PATH string = "/app/.storage/cdn.topluyo.com"
 
 func Upload(w http.ResponseWriter, r *http.Request) {
+
+	if Func_User_ID(r) < 1 {
+		AnswerResponse(w, Error(0, "login required"))
+		return
+	}
+
 	if r.Method != "POST" {
 		AnswerResponse(w, Error(0, "file not uploaded"))
 		return
