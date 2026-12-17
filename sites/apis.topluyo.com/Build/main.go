@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"math/rand"
 	"regexp"
-
+	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -42,6 +42,7 @@ import (
 var db *sql.DB
 var dblog *sql.DB
 var dbPark *sql.DB
+var USER_PASS_SALT string
 
 var htmlReplacer = strings.NewReplacer(
 	"&", "&amp;",
@@ -79,7 +80,8 @@ func corsMiddleware(next http.Handler) http.Handler {
 
 func main() {
 	var err error
-
+	USER_PASS_SALT = GetEnv("/web/.env","USER_PASS_SALT")
+	
 	//db, err = sql.Open("mysql", "master:master@tcp(127.0.0.1:3306)/db")
 	db, err = sql.Open(
 		"mysql",
@@ -9618,7 +9620,6 @@ func Route_User_Login(r *http.Request, param map[string]interface{}) Response {
 	email := NormalizeEmail(String(param, "email"))
 	pass := String(param, "pass")
 	hash := hash_user_pass(pass)
-	write(email, pass, hash)
 	if Limiter("user/login/"+email, 0, 5, 600) && Limiter("user/login", Func_User_ID(r), 2, 10) && Limiter("user/login", Func_User_ID(r), 10, 600) {
 		var id int
 		var blocked int
@@ -10435,7 +10436,7 @@ func md5_hash(text string) string {
 }
 
 func hash_user_pass(text string) string {
-	return md5_hash("OGUZ_ATAM_DEDi_Ki:" + text + "GöK ÇADIR GüNEŞ Bayrak OLSUN! 1071 Den beri bu topraklardayız! Bin yıl daha buradayız!")
+	return md5_hash( USER_PASS_SALT + "OGUZ_ATAM_DEDi_Ki:" + text + "GöK ÇADIR GüNEŞ Bayrak OLSUN! 1071 Den beri bu topraklardayız! Bin yıl daha buradayız!")
 }
 
 func generate_session_hash(userID int) string {
@@ -11781,4 +11782,36 @@ func VAPIDKey() (publicKey string, privateKey string) {
 	publicKey = base64.RawURLEncoding.EncodeToString(pub)
 
 	return
+}
+
+// # _Utils/GetEnv
+func GetEnv(filePath, name string) string {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		// Boş satırları ve yorum satırlarını atla
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		// İlk '=' işaretine göre böl (değer içinde '=' varsa bozulmasın)
+		key, val, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		if strings.TrimSpace(key) == name {
+			val = strings.TrimSpace(val)
+			// Değer tırnak içindeyse (ör: "..." veya '...') dış tırnakları temizle
+			if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+				val = val[1 : len(val)-1]
+			}
+			return val
+		}
+	}
+	return ""
 }
