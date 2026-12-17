@@ -1,4 +1,4 @@
-# TOPLUYO_v210
+# <img src="sites/app.topluyo.com/backend/public/_logo.svg" alt="Topluyo Logosu" height="33" align="absmiddle" /> TOPLUYO_v210
 Topluyo 2nd Year, single-server service, version 0
 
 ## INSTALL:
@@ -19,3 +19,9 @@ sudo bash /web/install/install-services.sh
 
 ## LEGAL 
 This software has not undergone full testing; it is provided solely as open-source code. Responsibility for securing the software and its users rests with the person who installs it on the server. Neither the Topluyo Team nor the Kodluyo Team can be held liable.
+
+---
+
+<div align="center">
+  <img src="sites/app.topluyo.com/backend/public/_logo.svg" alt="Logo" height="40" />
+</div>
