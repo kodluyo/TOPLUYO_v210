@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -37,6 +39,7 @@ import (
   _ "github.com/go-sql-driver/mysql"
   "github.com/pquerna/otp/totp"
   "github.com/microcosm-cc/bluemonday"
+  "golang.org/x/crypto/argon2"
   "golang.org/x/text/unicode/norm"
 )
 
@@ -45,6 +48,10 @@ import "github.com/SherClockHolmes/webpush-go"
 var db *sql.DB
 var dblog *sql.DB
 var dbPark *sql.DB
+var USER_PASS_SALT string
+var DIRECT_SIGNAL_SECRET string
+var directSignalBaseURL = "http://127.0.0.1:3041"
+var directSignalClient = &http.Client{Timeout: 5 * time.Second}
 
 var htmlReplacer = strings.NewReplacer(
 	"&", "&amp;",
@@ -86,6 +93,8 @@ func corsMiddleware(next http.Handler) http.Handler {
 
 func main() {
   var err error
+  USER_PASS_SALT = loadConfigValue("USER_PASS_SALT")
+  DIRECT_SIGNAL_SECRET = loadConfigValue("DIRECT_SIGNAL_SECRET")
   
   //db, err = sql.Open("mysql", "master:master@tcp(127.0.0.1:3306)/db")
   db, err = sql.Open(

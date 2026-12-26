@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"database/sql"
 	//"fmt"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -115,15 +117,138 @@ func broadcast(groupID, channelID, userID int, message string) {
 
 var (
 	upgrader = websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool { return true },
+		CheckOrigin: checkOrigin,
 	}
 
-	onlineUsers   = make(map[int]int)
-	onlineUsersMu sync.Mutex
-	db            *sql.DB
+	onlineUsers        = make(map[int]int)
+	onlineUsersMu      sync.Mutex
+	db                 *sql.DB
+	allowedOriginsOnce sync.Once
+	allowedOriginsFile string
 
 	//groups        = make(map[int][]websocket.Conn)
 )
+
+func readEnvValue(filePath, name string) string {
+	if val := strings.TrimSpace(os.Getenv(name)); val != "" {
+		return val
+	}
+	file, err := os.Open(filePath)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, val, found := strings.Cut(line, "=")
+		if !found || strings.TrimSpace(key) != name {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		return val
+	}
+	return ""
+}
+
+func getAllowedOriginsConfig() string {
+	if val := strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS")); val != "" {
+		return val
+	}
+	allowedOriginsOnce.Do(func() {
+		allowedOriginsFile = readEnvValue("/web/.env", "ALLOWED_ORIGINS")
+	})
+	return allowedOriginsFile
+}
+
+func normalizePort(scheme, port string) string {
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		return ""
+	}
+	return port
+}
+
+func isAllowedOrigin(origin, allowedConfig string) bool {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if (scheme != "http" && scheme != "https") || host == "" {
+		return false
+	}
+
+	if strings.TrimSpace(allowedConfig) == "" {
+		return host == "topluyo.com" || strings.HasSuffix(host, ".topluyo.com")
+	}
+
+	originPort := normalizePort(scheme, u.Port())
+	originHostPort := strings.ToLower(u.Host)
+	for _, raw := range strings.Split(allowedConfig, ",") {
+		entry := strings.TrimRight(strings.TrimSpace(strings.ToLower(raw)), "/")
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "://") {
+			eu, err := url.Parse(entry)
+			if err != nil || eu.Hostname() == "" {
+				continue
+			}
+			if strings.ToLower(eu.Scheme) != scheme {
+				continue
+			}
+			if normalizePort(scheme, eu.Port()) != originPort {
+				continue
+			}
+			eh := strings.ToLower(eu.Hostname())
+			if strings.HasPrefix(eh, "*.") {
+				suffix := eh[1:]
+				if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+					return true
+				}
+				continue
+			}
+			if host == eh {
+				return true
+			}
+			continue
+		}
+
+		if strings.HasPrefix(entry, "*.") {
+			suffix := entry[1:]
+			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+				return true
+			}
+			continue
+		}
+		if strings.Contains(entry, ":") {
+			if originHostPort == entry {
+				return true
+			}
+			continue
+		}
+		if host == entry {
+			return true
+		}
+	}
+	return false
+}
+
+func checkOrigin(r *http.Request) bool {
+	return isAllowedOrigin(r.Header.Get("Origin"), getAllowedOriginsConfig())
+}
 
 func main() {
 	var err error
