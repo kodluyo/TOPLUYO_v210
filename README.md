@@ -24,6 +24,10 @@ sudo bash /web/install/install-services.sh
 This software has not undergone full testing; it is provided solely as open-source code. Responsibility for securing the software and its users rests with the person who installs it on the server. Neither the Topluyo Team nor the Kodluyo Team can be held liable.
 
 ---
+## THANKS
+[@nopen-admin](https://github.com/nopen-admin)
+
+---
 
 <div align="center">
   <img src="sites/app.topluyo.com/backend/public/_logo.svg" alt="Logo" height="40" />
