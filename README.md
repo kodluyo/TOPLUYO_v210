@@ -17,6 +17,9 @@ sudo bash /web/install/install-db.sh
 sudo bash /web/install/install-services.sh
 ```
 
+## ENV (`/web/.env`)
+`install/install-db.sh` ilk kurulumda `/web/.env` dosyasını `USER_PASS_SALT` ve `DIRECT_SIGNAL_SECRET` değerleriyle oluşturur. Özel alan adı kurulumlarında WebSocket `Origin` listesi için `ALLOWED_ORIGINS` tanımlanabilir (örnek: `install/.env.example`).
+
 ## LEGAL 
 This software has not undergone full testing; it is provided solely as open-source code. Responsibility for securing the software and its users rests with the person who installs it on the server. Neither the Topluyo Team nor the Kodluyo Team can be held liable.
 

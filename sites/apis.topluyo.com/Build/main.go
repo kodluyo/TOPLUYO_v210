@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/md5"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -36,6 +37,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/pquerna/otp/totp"
+	"golang.org/x/crypto/argon2"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -43,6 +45,9 @@ var db *sql.DB
 var dblog *sql.DB
 var dbPark *sql.DB
 var USER_PASS_SALT string
+var DIRECT_SIGNAL_SECRET string
+var directSignalBaseURL = "http://127.0.0.1:3041"
+var directSignalClient = &http.Client{Timeout: 5 * time.Second}
 
 var htmlReplacer = strings.NewReplacer(
 	"&", "&amp;",
@@ -80,7 +85,8 @@ func corsMiddleware(next http.Handler) http.Handler {
 
 func main() {
 	var err error
-	USER_PASS_SALT = GetEnv("/web/.env","USER_PASS_SALT")
+	USER_PASS_SALT = loadConfigValue("USER_PASS_SALT")
+	DIRECT_SIGNAL_SECRET = loadConfigValue("DIRECT_SIGNAL_SECRET")
 	
 	//db, err = sql.Open("mysql", "master:master@tcp(127.0.0.1:3306)/db")
 	db, err = sql.Open(
@@ -9619,13 +9625,14 @@ func Route_User_List(r *http.Request, param map[string]interface{}) Response {
 func Route_User_Login(r *http.Request, param map[string]interface{}) Response {
 	email := NormalizeEmail(String(param, "email"))
 	pass := String(param, "pass")
-	hash := hash_user_pass(pass)
 	if Limiter("user/login/"+email, 0, 5, 600) && Limiter("user/login", Func_User_ID(r), 2, 10) && Limiter("user/login", Func_User_ID(r), 10, 600) {
 		var id int
+		var storedPass string
 		var blocked int
 		var email_verify int
-		db.QueryRow("SELECT `id`,`blocked`,`email_verify` FROM `user` WHERE `email`=? AND `pass`=? LIMIT 1", email, hash).Scan(&id, &blocked, &email_verify)
-		if id == 0 {
+		db.QueryRow("SELECT `id`,`pass`,`blocked`,`email_verify` FROM `user` WHERE `email`=? LIMIT 1", email).Scan(&id, &storedPass, &blocked, &email_verify)
+		ok, needsUpgrade := verify_user_pass(pass, storedPass)
+		if id == 0 || !ok {
 			return Error(nil, "incorrect password")
 		}
 		if blocked != 0 {
@@ -9633,6 +9640,11 @@ func Route_User_Login(r *http.Request, param map[string]interface{}) Response {
 		}
 		if email_verify == 0 {
 			return Error(nil, "your email not verified")
+		}
+		if needsUpgrade {
+			if upgraded := hash_user_pass(pass); upgraded != "" {
+				Update("UPDATE `user` SET `pass`=? WHERE `id`=?", upgraded, id)
+			}
 		}
 		token := login(r, id)
 		return Success(token, "login success")
@@ -10435,8 +10447,98 @@ func md5_hash(text string) string {
 	return hex.EncodeToString(hash[:])
 }
 
+const (
+	argon2Time    uint32 = 3
+	argon2Memory  uint32 = 64 * 1024
+	argon2Threads uint8  = 2
+	argon2SaltLen        = 16
+	argon2KeyLen  uint32 = 32
+)
+
+func legacy_md5_user_pass(text string, salt string) string {
+	return md5_hash(salt + "OGUZ_ATAM_DEDi_Ki:" + text + "GöK ÇADIR GüNEŞ Bayrak OLSUN! 1071 Den beri bu topraklardayız! Bin yıl daha buradayız!")
+}
+
 func hash_user_pass(text string) string {
-	return md5_hash( USER_PASS_SALT + "OGUZ_ATAM_DEDi_Ki:" + text + "GöK ÇADIR GüNEŞ Bayrak OLSUN! 1071 Den beri bu topraklardayız! Bin yıl daha buradayız!")
+	salt := make([]byte, argon2SaltLen)
+	if _, err := crand.Read(salt); err != nil {
+		panic(err)
+	}
+	key := argon2.IDKey([]byte(text), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+		argon2.Version,
+		argon2Memory,
+		argon2Time,
+		argon2Threads,
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(key),
+	)
+}
+
+func verify_user_pass(plain string, stored string) (bool, bool) {
+	if stored == "" {
+		return false, false
+	}
+	if strings.HasPrefix(stored, "$argon2id$") {
+		return verify_argon2id(plain, stored), false
+	}
+	salted := legacy_md5_user_pass(plain, USER_PASS_SALT)
+	if len(stored) == len(salted) && subtle.ConstantTimeCompare([]byte(stored), []byte(salted)) == 1 {
+		return true, true
+	}
+	if USER_PASS_SALT != "" {
+		unsalted := legacy_md5_user_pass(plain, "")
+		if len(stored) == len(unsalted) && subtle.ConstantTimeCompare([]byte(stored), []byte(unsalted)) == 1 {
+			return true, true
+		}
+	}
+	return false, false
+}
+
+func verify_argon2id(plain string, encoded string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" {
+		return false
+	}
+	var version int
+	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
+		return false
+	}
+	var memory, iterations uint32
+	var parallelism uint8
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &iterations, &parallelism); err != nil {
+		return false
+	}
+	if memory == 0 || iterations == 0 || parallelism == 0 {
+		return false
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
+	if err != nil || len(salt) == 0 {
+		return false
+	}
+	expected, err := base64.RawStdEncoding.DecodeString(parts[5])
+	if err != nil || len(expected) == 0 {
+		return false
+	}
+	computed := argon2.IDKey([]byte(plain), salt, iterations, memory, parallelism, uint32(len(expected)))
+	return subtle.ConstantTimeCompare(computed, expected) == 1
+}
+
+func verifyAndUpgradePassword(plain string, stored string, persist func(newHash string) error) (bool, bool, error) {
+	ok, needsUpgrade := verify_user_pass(plain, stored)
+	if !ok {
+		return false, false, nil
+	}
+	if !needsUpgrade {
+		return true, false, nil
+	}
+	upgraded := hash_user_pass(plain)
+	if persist != nil {
+		if err := persist(upgraded); err != nil {
+			return true, false, err
+		}
+	}
+	return true, true, nil
 }
 
 func generate_session_hash(userID int) string {
@@ -10943,17 +11045,36 @@ func ErrorResponse(w http.ResponseWriter, data interface{}, message ...string) {
 }
 
 // # _Utils/Signal
+func getDirectSignalSecret() string {
+	if DIRECT_SIGNAL_SECRET != "" {
+		return DIRECT_SIGNAL_SECRET
+	}
+	return loadConfigValue("DIRECT_SIGNAL_SECRET")
+}
+
 func Signal(group_id int, channel_id int, user_id int, message string) int {
 	encoded := url.QueryEscape(message)
-	url := fmt.Sprintf("http://0.0.0.0:3041/!direct-signal?part=%d,%d,%d&message=%s",
-		group_id, channel_id, user_id, encoded)
+	targetURL := fmt.Sprintf("%s/!direct-signal?part=%d,%d,%d&message=%s",
+		directSignalBaseURL, group_id, channel_id, user_id, encoded)
 
-	resp, err := http.Get(url)
+	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+	if err != nil {
+		fmt.Println("Error creating signal request:", err)
+		return 0
+	}
+	if secret := getDirectSignalSecret(); secret != "" {
+		req.Header.Set("X-Direct-Signal-Secret", secret)
+	}
+
+	resp, err := directSignalClient.Do(req)
 	if err != nil {
 		fmt.Println("Error sending signal:", err)
 		return 0
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0
+	}
 	return 1
 }
 
@@ -11791,6 +11912,13 @@ func VAPIDKey() (publicKey string, privateKey string) {
 }
 
 // # _Utils/GetEnv
+func loadConfigValue(name string) string {
+	if val := strings.TrimSpace(os.Getenv(name)); val != "" {
+		return val
+	}
+	return GetEnv("/web/.env", name)
+}
+
 func GetEnv(filePath, name string) string {
 	file, err := os.Open(filePath)
 	if err != nil {

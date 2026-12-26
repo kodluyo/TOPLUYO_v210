@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bufio"
+	"crypto/subtle"
 	"database/sql"
 	"fmt"
 	"hash/fnv"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"strconv"
 	"sync"
@@ -39,12 +42,15 @@ func (c *Connection) safeWrite(messageType int, data []byte) error {
 
 var (
 	upgrader = websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool { return true },
+		CheckOrigin: checkOrigin,
 	}
-	mdb           *memdb.MemDB
-	db            *sql.DB
-	testMode      bool
-	testUserSeq   atomic.Int64
+	mdb                  *memdb.MemDB
+	db                   *sql.DB
+	testMode             bool
+	testUserSeq          atomic.Int64
+	directSignalSecret   string
+	allowedOriginsOnce   sync.Once
+	allowedOriginsFile   string
 )
 
 // go-memdb schema tanımı
@@ -236,20 +242,185 @@ func main() {
   defer db.Close()
 
 
-	http.HandleFunc("/!direct-signal", func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		part := query.Get("part")
-		parts := strings.Split(part, ",")
-		group_id := ToInt(parts[0])
-		channel_id := ToInt(parts[1])
-		user_id := ToInt(parts[2])
-		message := query.Get("message")
-		broadcast(group_id, channel_id, user_id, message)
-	})
+	directSignalSecret = readEnvValue("/web/.env", "DIRECT_SIGNAL_SECRET")
+	if directSignalSecret == "" {
+		log.Println("WARNING: DIRECT_SIGNAL_SECRET is not set; /!direct-signal requests will be rejected")
+	}
+
+	http.HandleFunc("/!direct-signal", directSignalHandler)
 	http.HandleFunc("/!direct", onlineHandler)
 	port := argument("port")
 	log.Println("Server started at :" + port)
 	log.Fatal(http.ListenAndServe(":"+port, nil))
+}
+
+func readEnvValue(filePath, name string) string {
+	if val := strings.TrimSpace(os.Getenv(name)); val != "" {
+		return val
+	}
+	file, err := os.Open(filePath)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, val, found := strings.Cut(line, "=")
+		if !found || strings.TrimSpace(key) != name {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		return val
+	}
+	return ""
+}
+
+func getAllowedOriginsConfig() string {
+	if val := strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS")); val != "" {
+		return val
+	}
+	allowedOriginsOnce.Do(func() {
+		allowedOriginsFile = readEnvValue("/web/.env", "ALLOWED_ORIGINS")
+	})
+	return allowedOriginsFile
+}
+
+func normalizePort(scheme, port string) string {
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		return ""
+	}
+	return port
+}
+
+func isAllowedOrigin(origin, allowedConfig string) bool {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if (scheme != "http" && scheme != "https") || host == "" {
+		return false
+	}
+
+	if strings.TrimSpace(allowedConfig) == "" {
+		return host == "topluyo.com" || strings.HasSuffix(host, ".topluyo.com")
+	}
+
+	originPort := normalizePort(scheme, u.Port())
+	originHostPort := strings.ToLower(u.Host)
+	for _, raw := range strings.Split(allowedConfig, ",") {
+		entry := strings.TrimRight(strings.TrimSpace(strings.ToLower(raw)), "/")
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "://") {
+			eu, err := url.Parse(entry)
+			if err != nil || eu.Hostname() == "" {
+				continue
+			}
+			if strings.ToLower(eu.Scheme) != scheme {
+				continue
+			}
+			if normalizePort(scheme, eu.Port()) != originPort {
+				continue
+			}
+			eh := strings.ToLower(eu.Hostname())
+			if strings.HasPrefix(eh, "*.") {
+				suffix := eh[1:]
+				if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+					return true
+				}
+				continue
+			}
+			if host == eh {
+				return true
+			}
+			continue
+		}
+
+		if strings.HasPrefix(entry, "*.") {
+			suffix := entry[1:]
+			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+				return true
+			}
+			continue
+		}
+		if strings.Contains(entry, ":") {
+			if originHostPort == entry {
+				return true
+			}
+			continue
+		}
+		if host == entry {
+			return true
+		}
+	}
+	return false
+}
+
+func checkOrigin(r *http.Request) bool {
+	return isAllowedOrigin(r.Header.Get("Origin"), getAllowedOriginsConfig())
+}
+
+func isLoopbackRequest(r *http.Request) bool {
+	if r.Header.Get("CF-Connecting-IP") != "" ||
+		r.Header.Get("X-Forwarded-For") != "" ||
+		r.Header.Get("X-Real-IP") != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	return ip != nil && ip.IsLoopback()
+}
+
+func directSignalHandler(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	expected := directSignalSecret
+	if expected == "" {
+		expected = readEnvValue("/web/.env", "DIRECT_SIGNAL_SECRET")
+	}
+	if expected == "" {
+		http.Error(w, "direct signal secret not configured", http.StatusForbidden)
+		return
+	}
+	provided := r.Header.Get("X-Direct-Signal-Secret")
+	if len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	query := r.URL.Query()
+	part := query.Get("part")
+	parts := strings.Split(part, ",")
+	if len(parts) < 3 {
+		http.Error(w, "invalid part", http.StatusBadRequest)
+		return
+	}
+	group_id := ToInt(parts[0])
+	channel_id := ToInt(parts[1])
+	user_id := ToInt(parts[2])
+	message := query.Get("message")
+	broadcast(group_id, channel_id, user_id, message)
+	w.WriteHeader(http.StatusOK)
 }
 
 // ── WebSocket Handler ────────────────────────────────────────────

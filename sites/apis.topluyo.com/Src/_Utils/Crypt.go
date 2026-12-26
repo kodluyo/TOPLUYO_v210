@@ -120,8 +120,81 @@ func md5_hash(text string) string {
 	return hex.EncodeToString(hash[:])
 }
 
-func hash_user_pass(text string) string{
-  return md5_hash("OGUZ_ATAM_DEDi_Ki:"+text+"GöK ÇADIR GüNEŞ Bayrak OLSUN! 1071 Den beri bu topraklardayız! Bin yıl daha buradayız!");
+const (
+	argon2Time    uint32 = 3
+	argon2Memory  uint32 = 64 * 1024
+	argon2Threads uint8  = 2
+	argon2SaltLen        = 16
+	argon2KeyLen  uint32 = 32
+)
+
+func legacy_md5_user_pass(text string, salt string) string {
+	return md5_hash(salt + "OGUZ_ATAM_DEDi_Ki:" + text + "GöK ÇADIR GüNEŞ Bayrak OLSUN! 1071 Den beri bu topraklardayız! Bin yıl daha buradayız!")
+}
+
+func hash_user_pass(text string) string {
+	salt := make([]byte, argon2SaltLen)
+	if _, err := crand.Read(salt); err != nil {
+		panic(err)
+	}
+	key := argon2.IDKey([]byte(text), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+		argon2.Version,
+		argon2Memory,
+		argon2Time,
+		argon2Threads,
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(key),
+	)
+}
+
+func verify_user_pass(plain string, stored string) (bool, bool) {
+	if stored == "" {
+		return false, false
+	}
+	if strings.HasPrefix(stored, "$argon2id$") {
+		return verify_argon2id(plain, stored), false
+	}
+	salted := legacy_md5_user_pass(plain, USER_PASS_SALT)
+	if len(stored) == len(salted) && subtle.ConstantTimeCompare([]byte(stored), []byte(salted)) == 1 {
+		return true, true
+	}
+	if USER_PASS_SALT != "" {
+		unsalted := legacy_md5_user_pass(plain, "")
+		if len(stored) == len(unsalted) && subtle.ConstantTimeCompare([]byte(stored), []byte(unsalted)) == 1 {
+			return true, true
+		}
+	}
+	return false, false
+}
+
+func verify_argon2id(plain string, encoded string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" {
+		return false
+	}
+	var version int
+	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
+		return false
+	}
+	var memory, iterations uint32
+	var parallelism uint8
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &iterations, &parallelism); err != nil {
+		return false
+	}
+	if memory == 0 || iterations == 0 || parallelism == 0 {
+		return false
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
+	if err != nil || len(salt) == 0 {
+		return false
+	}
+	expected, err := base64.RawStdEncoding.DecodeString(parts[5])
+	if err != nil || len(expected) == 0 {
+		return false
+	}
+	computed := argon2.IDKey([]byte(plain), salt, iterations, memory, parallelism, uint32(len(expected)))
+	return subtle.ConstantTimeCompare(computed, expected) == 1
 }
 
 func generate_session_hash(userID int) string {

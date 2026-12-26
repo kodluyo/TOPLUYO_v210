@@ -12,12 +12,20 @@ sudo bash /complie/build
 
 
 ENV_FILE="/web/.env"
-if [[ -f "$ENV_FILE" ]]; then
-  echo "$ENV_FILE zaten mevcut. İşlem sonlandırıldı."
-  exit 0
-fi
 mkdir -p "$(dirname "$ENV_FILE")"
-SALT=$(head -c 256 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 16)
-printf 'USER_PASS_SALT=%s\n' "$SALT" > "$ENV_FILE"
-chmod 600 "$ENV_FILE"
-echo "$ENV_FILE oluşturuldu."
+if [[ ! -f "$ENV_FILE" ]]; then
+  SALT=$(head -c 256 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 16)
+  SIGNAL_SECRET=$(head -c 256 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 32)
+  printf 'USER_PASS_SALT=%s\nDIRECT_SIGNAL_SECRET=%s\n' "$SALT" "$SIGNAL_SECRET" > "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+  echo "$ENV_FILE oluşturuldu."
+else
+  if ! grep -q '^DIRECT_SIGNAL_SECRET=' "$ENV_FILE"; then
+    SIGNAL_SECRET=$(head -c 256 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 32)
+    printf 'DIRECT_SIGNAL_SECRET=%s\n' "$SIGNAL_SECRET" >> "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    echo "$ENV_FILE içine DIRECT_SIGNAL_SECRET eklendi."
+  else
+    echo "$ENV_FILE zaten mevcut. İşlem sonlandırıldı."
+  fi
+fi
